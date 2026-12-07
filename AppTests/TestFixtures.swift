@@ -2,6 +2,7 @@ import AppKit
 import CoreGraphics
 import Foundation
 import ImageIO
+import Storage
 import SwiftUI
 import Testing
 
@@ -21,7 +22,9 @@ enum Fixtures {
     ) -> AppState {
         let state = AppState(
             settings: AppSettings(defaults: defaults),
-            saveOptions: SaveOptions(defaults: defaults)
+            saveOptions: SaveOptions(defaults: defaults),
+            historyStore: HistoryStore(
+                fileURL: FileManager.default.temporaryDirectory.appendingPathComponent("SmallarizoTests-History-\(UUID().uuidString).json"))
         )
         state.removalDelay = removalDelay
         return state

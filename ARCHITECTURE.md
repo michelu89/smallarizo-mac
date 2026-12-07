@@ -14,6 +14,24 @@
 
 Third-party libraries (libwebp, oxipng, qpdf with libjpeg-turbo) are static XCFrameworks in `Vendor/`, built by `Scripts/build-all.sh` from pinned upstream versions (`Scripts/versions.env`). They are only linked when the XCFramework exists.
 
+## Folder layout
+
+Folders group files by responsibility; they are not modules. Xcode uses synchronized folders and SwiftPM picks up subfolders, so moving a file needs no project change. Tests mirror the source folders.
+
+| Place | Folder | Contents |
+|---|---|---|
+| App | (root) | `SmallarizoApp`, `AppDelegate` |
+| | `State/` | `AppState` and its extensions, `AppSettings`, `Models`, `SaveOptions` |
+| | `Panel/` | `PanelController`, `PanelMachine` |
+| | `Services/` | mail routing, screenshot watcher, hot key, Finder service/“Open With”, Shortcuts intents |
+| | `Views/Panel`, `Views/Results`, `Views/Settings`, `Views/Menu`, `Views/Loupe` | SwiftUI views by surface |
+| | `Support/` | design tokens, `Background`, `AsyncLimiter`, file panels, small extensions |
+| CoreEngine | `Jobs/` | `Job`, `JobScheduler`, `Engine`, `EngineRouter`, `BlockingWork` |
+| | `Goals/`, `Quality/`, `Formats/`, `Intake/` | `Goal`; `QualityGuard`, `ResultDescription`; `ImageKind`, color spaces, `OutputName`; `FileIntake`, `CloudFiles`, `ScreenshotWatchPolicy` |
+| ImageEngine | `Codecs/`, `Engine/`, `Analysis/`, `Metadata/`, `SVG/` | encoders/decoders and palette; `ImageEngine`, `TargetSizeSearch`; analysis, screenshot detection, thumbnails; `MetadataSanitizer`; SVG |
+| PDFEngine | `Compression/`, `Merge/` | `PDFEngine`, `PDFPreflight`; `PDFMerger` |
+| Storage | `Results/`, `History/`, `Infrastructure/` | `ResultStore`, `ResultVerifier`, `Cleanup`; `HistoryStore`; bookmarks, `OriginalWriter`, `DiskSpace`, logging |
+
 ## Data flow
 
 ```
@@ -31,6 +49,16 @@ AppState.apply(event) ──► file cards, result summary, save options (SaveOp
 
 All entry points (drop, Finder service, “Open With”, file picker, screenshots, paste) take the same path (`askForGoal` → `choose` → `start`, or `receiveDrop` → `start`).
 
+- Every batch runs through `AppState.launch`, which counts it until its intake and jobs are done; the panel only reports “finished” when no batch is left. A cancelled batch adds no cards and drops its pasted copies.
+- Screenshots that arrive while the goal choice or the merge setup is open wait and start afterwards.
+- Pasted images, file promises and merged PDFs live in `tmp/Inbox/<UUID>/`. A copy is deleted as soon as no card, pending goal choice or undo still uses it (card removed, goal choice left, session finished, batch stopped early); launch still removes anything older than 24 hours. Such temporary originals are never saved “next to the original”; a chosen output folder works as usual.
+- A source path is reserved from the end of its intake until its card exists, so the same file dropped twice at once is processed once. File intake stops when its batch is cancelled and does not follow symlinked folders.
+- Removing a card deletes its result, its better-quality alternative, the result kept for “Back to …” and its history entry; finishing the session keeps the history. Removals wait a short delay; on quit the app first waits for pending saves, then performs the remaining removals.
+- `Cleanup.enforceSizeCap` never removes result folders that are still shown as cards.
+- Every card keeps the `Job` it came from. Unlock, “Keep original format”, the better-quality version and “Shrink to 5 MB for email” rerun that job in place (same budget share and target; email splits a new 5 MB budget) through `AppState.rerun`. A cancelled or failed rerun brings the previous result back; for email it also brings back the previous batch goal and target.
+- A result becomes the chosen one in one place (`makeChosen`): it is saved first, the replaced saved copy is overwritten or removed only afterwards, savings change by the difference and the card keeps one history entry. Swapping the quality, keeping the format, undoing it and shrinking for email therefore keep one saved copy per card instead of adding “-small 2”.
+- The save destination is asked for at most once per batch; a declined folder choice or denied folder access is remembered until the next batch. The card names the place a copy was really saved to.
+
 ## Panel state machine
 
 `PanelMachine` (pure, tested in `PanelMachineTests`) has exactly one state at a time:
@@ -42,7 +70,8 @@ The panel is a fixed-size, non-activating window; the SwiftUI content animates i
 ## Concurrency
 
 - Swift 6 with strict checking. UI state is `@MainActor`.
-- `JobScheduler` is an actor; parallelism is limited by the core count and a memory budget based on the measured footprint.
+- `JobScheduler` is an actor and one pool for the whole app (`AppState.sharedScheduler`, also used by the Shortcuts intent): its concurrency slots and memory counter are shared by every `run`, limited by the core count and a memory budget based on the measured footprint; the baseline footprint is measured again whenever nothing runs. Better-quality versions run in a background lane that only takes a slot when no batch is waiting.
+- Saving (copy, verification, move), history writes, the screenshot folder listing and size checks, and writing pasted image data run off the main actor; security-scoped access wraps the background work. Thumbnails load at most three at a time.
 - Blocking C libraries (libwebp, oxipng, qpdf) run through `BlockingWork` on their own dispatch queue, not in the Swift thread pool.
 - Blocking file/ImageIO/PDFKit work from the app runs structured through `Background.run` (`@concurrent`); cancellation is passed on. Only pure cleanup work runs detached on purpose.
 - `@unchecked Sendable` only where justified (immutable CGImage/property lists, lock-protected storage).

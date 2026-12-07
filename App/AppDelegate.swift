@@ -40,6 +40,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppStateBridge.shared = state
     }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        Task { [state] in
+            await state.prepareForTermination()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
     func application(_ application: NSApplication, open urls: [URL]) {
         Log.menu.info("open with: \(urls.count) items")
         state.receiveExternal(urls)
