@@ -20,7 +20,7 @@ Folders group files by responsibility; they are not modules. Xcode uses synchron
 
 | Place | Folder | Contents |
 |---|---|---|
-| App | (root) | `SmallarizoApp`, `AppDelegate` |
+| App | root | `SmallarizoApp`, `AppDelegate` |
 | | `State/` | `AppState` and its extensions, `AppSettings`, `Models`, `SaveOptions` |
 | | `Panel/` | `PanelController`, `PanelMachine` |
 | | `Services/` | mail routing, screenshot watcher, hot key, Finder service/“Open With”, Shortcuts intents |
