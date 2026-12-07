@@ -69,12 +69,13 @@ struct ResultIntegrityTests {
     }
 
     @Test("A failed alternative keeps the main result instead of failing the job")
-    func alternativeStorageFails() async {
+    func alternativeStorageFails() async throws {
         let store = RecordingStore(failingCall: 2)
-        let results = await results(AlternativeEngine(outputBytes: 2_000, alternativeBytes: 6_000), store: store, jobs: [job()])
-        let result = try? #require(results.first)
-        #expect(result?.alternative == nil)
-        #expect(result.flatMap { store.data(at: $0.outputURL) }?.count == 2_000)
+        let found = await results(AlternativeEngine(outputBytes: 2_000, alternativeBytes: 6_000), store: store, jobs: [job()])
+        #expect(found.count == 1)
+        let result = try #require(found.first)
+        #expect(result.alternative == nil)
+        #expect(store.data(at: result.outputURL)?.count == 2_000)
     }
 
     @Test("Swapping to the better version is measured against the job budget")

@@ -41,10 +41,20 @@ final class MemoryStore: ResultStoring {
     }
 }
 
-final class OrderLog: Sendable {
-    private let log = Mutex<[String]>([])
+final class GatedEngine: CompressionEngine {
+    private let state = Mutex((started: [String](), open: false))
 
-    var entries: [String] { log.withLock { $0 } }
+    var started: [String] { state.withLock { $0.started } }
 
-    func add(_ entry: String) { log.withLock { $0.append(entry) } }
+    func supports(_ kind: ImageKind) -> Bool { true }
+
+    func open() { state.withLock { $0.open = true } }
+
+    func compress(_ job: Job, progress: @escaping @Sendable (Double) -> Void) async throws -> CompressionOutput {
+        state.withLock { $0.started.append(job.sourceURL.lastPathComponent) }
+        while !state.withLock({ $0.open }) {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        return CompressionOutput(data: Data(count: max(1, job.originalBytes / 2)), kind: job.kind)
+    }
 }

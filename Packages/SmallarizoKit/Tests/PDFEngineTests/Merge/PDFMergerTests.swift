@@ -29,7 +29,8 @@ struct PDFMergerTests {
         #expect(merged.pageCount == 6)
         #expect(merged.page(at: 0)?.string?.contains("Seite 1, Zeile 1") == true)
         #expect(merged.page(at: 1)?.string?.contains("Seite 2, Zeile 1") == true)
-        #expect((merged.page(at: 2)?.string ?? "").isEmpty)
+        let photoPageText = merged.page(at: 2)?.string ?? ""
+        #expect(photoPageText.isEmpty)
         #expect(merged.page(at: 5)?.string?.contains("Seite 3, Zeile 1") == true)
         let text = merged.string ?? ""
         for source in [first, second] {

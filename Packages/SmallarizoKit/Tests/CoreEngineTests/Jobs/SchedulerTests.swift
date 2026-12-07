@@ -80,20 +80,26 @@ struct SchedulerTests {
 
     @Test("Background work yields to a batch that is waiting")
     func backgroundYields() async {
-        let engine = FakeEngine(delay: .milliseconds(60))
+        let engine = GatedEngine()
         let scheduler = JobScheduler(router: EngineRouter(engines: [engine]), store: MemoryStore(), maxConcurrency: 1)
-        let order = OrderLog()
-        let background = Task {
-            for await event in scheduler.run(makeJobs(4), lane: .background) {
-                if case .finished = event { order.add("background") }
-            }
+        let background = Task { await finishedCount(scheduler.run(makeJobs(3), lane: .background)) }
+        await waitUntil { engine.started.count == 1 }
+        let batchJob = Job(
+            sourceURL: URL(fileURLWithPath: "/tmp/batch.jpg"), kind: .jpeg, originalBytes: 10_000, pixelCount: 1_000, goal: .auto)
+        let batch = Task { await finishedCount(scheduler.run([batchJob])) }
+        await waitUntil { await scheduler.waitingCount == 2 }
+        engine.open()
+        #expect(await batch.value == 1)
+        #expect(await background.value == 3)
+        #expect(engine.started.prefix(2) == ["0.jpg", "batch.jpg"])
+    }
+
+    private func waitUntil(_ condition: () async -> Bool) async {
+        for _ in 0..<2_000 {
+            if await condition() { return }
+            try? await Task.sleep(for: .milliseconds(5))
         }
-        try? await Task.sleep(for: .milliseconds(20))
-        for await event in scheduler.run(makeJobs(1)) {
-            if case .finished = event { order.add("batch") }
-        }
-        await background.value
-        #expect(order.entries.prefix(2) == ["background", "batch"])
+        Issue.record("condition not reached")
     }
 
     @Test("A cancelled waiting run gives its place to the others")

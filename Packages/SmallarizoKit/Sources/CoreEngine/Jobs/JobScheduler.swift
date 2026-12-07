@@ -68,6 +68,8 @@ public actor JobScheduler {
     private var baseline = 0
     private var waiters: [Waiter] = []
 
+    public var waitingCount: Int { waiters.count }
+
     public nonisolated func run(_ jobs: [Job], lane: Lane = .normal) -> AsyncStream<JobEvent> {
         let (stream, continuation) = AsyncStream<JobEvent>.makeStream(bufferingPolicy: .unbounded)
         let task = Task(priority: lane == .background ? .utility : nil) {
