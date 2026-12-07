@@ -96,13 +96,28 @@ public enum DropReader {
         return types.contains { acceptedTypes.contains($0) }
     }
 
-    public static func readImmediately(_ pasteboard: NSPasteboard, into folder: URL) -> (urls: [URL], promises: [NSFilePromiseReceiver]) {
+    public struct ImagePayload: Sendable {
+        let data: Data
+        let type: String
+    }
+
+    public static func references(_ pasteboard: NSPasteboard) -> (urls: [URL], promises: [NSFilePromiseReceiver]) {
         let objects =
             pasteboard.readObjects(forClasses: [NSURL.self, NSFilePromiseReceiver.self], options: [.urlReadingFileURLsOnly: true]) ?? []
-        let urls = objects.compactMap { ($0 as? NSURL) as URL? }
-        let promises = objects.compactMap { $0 as? NSFilePromiseReceiver }
+        return (objects.compactMap { ($0 as? NSURL) as URL? }, objects.compactMap { $0 as? NSFilePromiseReceiver })
+    }
+
+    public static func imagePayloads(_ pasteboard: NSPasteboard) -> [ImagePayload] {
+        imageDataTypes.compactMap { type in
+            guard let data = pasteboard.data(forType: type), !data.isEmpty else { return nil }
+            return ImagePayload(data: data, type: type.rawValue)
+        }
+    }
+
+    public static func readImmediately(_ pasteboard: NSPasteboard, into folder: URL) -> (urls: [URL], promises: [NSFilePromiseReceiver]) {
+        let (urls, promises) = references(pasteboard)
         if !urls.isEmpty || !promises.isEmpty { return (urls, promises) }
-        if let file = writeImageData(from: pasteboard, into: folder) { return ([file], []) }
+        if let file = write(imagePayloads(pasteboard), into: folder) { return ([file], []) }
         return ([], [])
     }
 
@@ -127,33 +142,39 @@ public enum DropReader {
     }
 
     public static func writeImageData(from pasteboard: NSPasteboard, into folder: URL) -> URL? {
-        for type in imageDataTypes {
-            guard let data = pasteboard.data(forType: type), !data.isEmpty else { continue }
-            var payload = data
+        write(imagePayloads(pasteboard), into: folder)
+    }
+
+    public nonisolated static func write(_ payloads: [ImagePayload], into folder: URL) -> URL? {
+        for payload in payloads {
+            var data = payload.data
             var ext = "png"
-            switch type {
+            switch NSPasteboard.PasteboardType(payload.type) {
             case .png: ext = "png"
             case .tiff:
-                guard let png = convertToPNG(data) else { continue }
-                payload = png
+                guard let png = convertToPNG(payload.data) else { continue }
+                data = png
             default:
-                ext = UTType(type.rawValue)?.preferredFilenameExtension ?? "img"
+                ext = UTType(payload.type)?.preferredFilenameExtension ?? "img"
             }
             do {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 let stamp = Self.timestamp()
                 let name = String(localized: "Pasted image \(stamp.day) at \(stamp.time)", bundle: .module)
                 let url = folder.appendingPathComponent("\(name).\(ext)")
-                try payload.write(to: url, options: .atomic)
+                try data.write(to: url, options: .atomic)
                 return url
             } catch {
                 continue
             }
         }
+        if (try? FileManager.default.contentsOfDirectory(atPath: folder.path))?.isEmpty == true {
+            try? FileManager.default.removeItem(at: folder)
+        }
         return nil
     }
 
-    static func convertToPNG(_ data: Data) -> Data? {
+    nonisolated static func convertToPNG(_ data: Data) -> Data? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
             let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
         else { return nil }
@@ -163,7 +184,7 @@ public enum DropReader {
         return CGImageDestinationFinalize(destination) ? output as Data : nil
     }
 
-    static func timestamp(_ date: Date = Date()) -> (day: String, time: String) {
+    nonisolated static func timestamp(_ date: Date = Date()) -> (day: String, time: String) {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd"
